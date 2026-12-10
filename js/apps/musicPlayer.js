@@ -40,12 +40,38 @@ export default {
     const rows = [];
     const controls = [prevBtn, playBtn, nextBtn, seek, volume];
     let storyLocked = isStoryMusicLocked();
+    let permanentRow = null;
     function applyStoryLock(phase) {
       storyLocked = phase !== 'idle';
       controls.forEach((control) => { control.disabled = storyLocked; });
       rows.forEach((row) => { row.disabled = storyLocked; });
-      if (storyLocked) status.textContent = phase === 'final-document' ? 'Playback suspended' : 'A song is playing.';
-      else status.textContent = audio.src ? (audio.paused ? 'Ready' : 'Now playing') : 'Choose a track to begin';
+      if (phase === 'permanent') {
+        // Make the system song visible in the library, even though its audio is
+        // intentionally owned by storyMusic.js and cannot be controlled here.
+        if (!permanentRow) {
+          permanentRow = el('div', { class: 'mp-track is-current permanent-track', role: 'listitem' }, [
+            el('span', { class: 'mp-track-number', text: '06' }),
+            el('span', { class: 'mp-track-info' }, [
+              el('strong', { text: 'slowsnow' }),
+              el('small', { text: 'MOON OS · System track' })
+            ]),
+            icon('lock', 15)
+          ]);
+          list.append(permanentRow);
+        }
+        title.textContent = 'slowsnow';
+        artist.textContent = 'MOON OS · System track';
+        status.textContent = 'Now playing · Locked';
+        playBtn.replaceChildren(icon('lock', 20));
+        playBtn.setAttribute('aria-label', 'Locked');
+        elapsed.textContent = '—';
+        duration.textContent = '—';
+        seek.value = '0';
+      } else if (phase === 'final-document') {
+        status.textContent = 'Playback suspended';
+      } else {
+        status.textContent = audio.src ? (audio.paused ? 'Ready' : 'Now playing') : 'Choose a track to begin';
+      }
     }
     const unsubscribeStoryMusic = subscribeStoryMusic(applyStoryLock);
 
