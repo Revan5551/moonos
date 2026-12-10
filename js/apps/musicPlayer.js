@@ -7,7 +7,8 @@ const TRACKS = [
   { title: 'A Town Called Hometown', artist: 'Deltarune', file: 'hometown.mp3' },
   { title: 'On Little Cat Feet', artist: 'OneShot', file: 'on-little-cat-feet.mp3' },
   { title: 'By Your Side.', artist: 'OMORI', file: 'by-your-side.mp3' },
-  { title: "It's Raining Somewhere Else", artist: 'Undertale', file: 'its-raining-somewhere-else.mp3' }
+  { title: "It's Raining Somewhere Else", artist: 'Undertale', file: 'its-raining-somewhere-else.mp3' },
+  { title: 'Holland, 1945', artist: 'Neutral Milk Hotel', file: 'holland1945.mp3' }
 ];
 
 const audioUrl = (file) => new URL('../../assets/music/' + file, import.meta.url).href;
@@ -50,7 +51,7 @@ export default {
         // intentionally owned by storyMusic.js and cannot be controlled here.
         if (!permanentRow) {
           permanentRow = el('div', { class: 'mp-track is-current permanent-track', role: 'listitem' }, [
-            el('span', { class: 'mp-track-number', text: '06' }),
+            el('span', { class: 'mp-track-number', text: '07' }),
             el('span', { class: 'mp-track-info' }, [
               el('strong', { text: 'slowsnow' }),
               el('small', { text: 'MOON OS · System track' })
@@ -146,7 +147,7 @@ export default {
         el('div', { class: 'mp-controls' }, [prevBtn, playBtn, nextBtn]),
         el('div', { class: 'mp-volume-row' }, [icon('volume2', 16), volume])
       ]),
-      el('div', { class: 'mp-section-title', text: 'LIBRARY · 05 TRACKS' }),
+      el('div', { class: 'mp-section-title', text: 'LIBRARY · 06 TRACKS' }),
       list
     ]));
     load(0, false);
