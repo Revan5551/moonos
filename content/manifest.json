@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "generated": "2026-12-10T18:33:03.552Z",
+  "entries": [
+    {
+      "path": "/Desktop",
+      "type": "folder",
+      "modified": "2026-12-10T18:31:11.285Z"
+    },
+    {
+      "path": "/Documents",
+      "type": "folder",
+      "modified": "2026-12-10T18:31:11.286Z"
+    },
+    {
+      "path": "/Documents/Journal",
+      "type": "folder",
+      "modified": "2026-12-10T18:32:50.754Z"
+    },
+    {
+      "path": "/Documents/Journal/01 - The Missing Notice.txt",
+      "type": "file",
+      "ext": "txt",
+      "size": 1012,
+      "modified": "2026-12-10T18:32:32.321Z",
+      "encoding": "text"
+    },
+    {
+      "path": "/Documents/Journal/02 - No News.txt",
+      "type": "file",
+      "ext": "txt",
+      "size": 888,
+      "modified": "2026-12-10T18:32:13.179Z",
+      "encoding": "text"
+    },
+    {
+      "path": "/Documents/Journal/03 - Three Days.txt",
+      "type": "file",
+      "ext": "txt",
+      "size": 915,
+      "modified": "2026-12-10T18:32:13.181Z",
+      "encoding": "text"
+    },
+    {
+      "path": "/Documents/Journal/04 - Childhood Memories.txt",
+      "type": "file",
+      "ext": "txt",
+      "size": 1253,
+      "modified": "2026-12-10T18:32:13.181Z",
+      "encoding": "text"
+    },
+    {
+      "path": "/Documents/Journal/05 - Horror Movies.txt",
+      "type": "file",
+      "ext": "txt",
+      "size": 1115,
+      "modified": "2026-12-10T18:32:13.182Z",
+      "encoding": "text"
+    },
+    {
+      "path": "/Documents/Journal/06 - Snow Angels.txt",
+      "type": "file",
+      "ext": "txt",
+      "size": 1452,
+      "modified": "2026-12-10T18:32:13.184Z",
+      "encoding": "text"
+    },
+    {
+      "path": "/Downloads",
+      "type": "folder",
+      "modified": "2026-12-10T18:31:11.285Z"
+    },
+    {
+      "path": "/Pictures",
+      "type": "folder",
+      "modified": "2026-12-10T18:31:11.285Z"
+    },
+    {
+      "path": "/Pictures/placeholder.svg",
+      "type": "file",
+      "ext": "svg",
+      "size": 263,
+      "modified": "2026-12-10T18:14:34.000Z",
+      "encoding": "url"
+    }
+  ]
+}

@@ -1,0 +1,340 @@
+<!doctype html><meta charset="utf-8">
+<!-- Dev-only wallpaper renderer (run by tools/make_wallpapers.py). Paints a perspective night scene at full
+     resolution with canvas 2D: sky, moon, haze, buildings, snow, lamps, grain. Output is a normal JPEG asset. -->
+<body style="margin:0;background:#000"><canvas id="c"></canvas>
+<script>
+const Q = new URLSearchParams(location.search);
+const W = +Q.get('w') || 2560, H = +Q.get('h') || 1440, VAR = Q.get('v') || 'dusk';
+const portrait = H > W;
+const cv = document.getElementById('c'); cv.width = W; cv.height = H;
+const g = cv.getContext('2d', { willReadFrequently: false });
+
+// ---------- palettes ----------
+const PAL = {
+  dusk: {
+    sky: [[0, '#03050d'], [0.38, '#0a0f2e'], [0.72, '#1b1c4d'], [1, '#473a72']], glow: [226, 150, 104, 0.34], haze: '#2d3068',
+    facade: ['#10152c', '#262b4b'], backdrop: '#1a1f42', snow: ['#2a3058', '#59638c'], warm: ['#ffb259', '#ffe3ab'], cool: '#bcd6ff',
+    lamp: '#ffb55e', moon: ['#fff4d6', '#ddc994'], moonGlow: [255, 228, 170], star: '#eef0ff', tint: 'rgba(52,44,120,0.22)'
+  },
+  midnight: {
+    sky: [[0, '#02060b'], [0.38, '#06142a'], [0.72, '#0e2b46'], [1, '#2a5a70']], glow: [196, 150, 112, 0.2], haze: '#1c3a56',
+    facade: ['#0c1626', '#1c2c42'], backdrop: '#102238', snow: ['#223850', '#547590'], warm: ['#ffb45e', '#ffe0a6'], cool: '#c6e4ff',
+    lamp: '#ffb75f', moon: ['#f6f4e2', '#d3d9c6'], moonGlow: [190, 225, 235], star: '#e2f2ff', tint: 'rgba(24,66,96,0.2)'
+  },
+  dawn: {
+    sky: [[0, '#070a24'], [0.34, '#171648'], [0.62, '#4a3a7c'], [0.86, '#b36a80'], [1, '#f0a56c']], glow: [255, 176, 112, 0.62], haze: '#7a5a8c',
+    facade: ['#1d1a3c', '#3a3358'], backdrop: '#3a2e5a', snow: ['#4a3f6c', '#9a86a4'], warm: ['#ffb862', '#ffe6b0'], cool: '#d2dcff',
+    lamp: '#ffb864', moon: ['#fff2dc', '#e8cfa6'], moonGlow: [255, 214, 170], star: '#fff0e6', tint: 'rgba(120,60,100,0.16)'
+  }
+}[VAR];
+
+// ---------- helpers ----------
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const R = rng(1986 + (portrait ? 7 : 0));
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, t) => hex(a).map((v, i) => lerp(v, hex(b)[i], t));
+const rgba = (c, a = 1) => { const v = typeof c === 'string' ? hex(c) : c; return `rgba(${v[0] | 0},${v[1] | 0},${v[2] | 0},${a})`; };
+function hash(x, y, s) { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(s | 0, 1442695041); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+function vnoise(x, y, s) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash(xi, yi, s), b = hash(xi + 1, yi, s), c = hash(xi, yi + 1, s), d = hash(xi + 1, yi + 1, s);
+  return lerp(lerp(a, b, u), lerp(c, d, u), v);
+}
+function fbm(x, y, s, oct = 5) { let a = 0.5, f = 1, sum = 0, norm = 0; for (let i = 0; i < oct; i++) { sum += a * vnoise(x * f, y * f, s + i * 17); norm += a; a *= 0.5; f *= 2.03; } return sum / norm; }
+function layer() { const c = document.createElement('canvas'); c.width = W; c.height = H; return [c, c.getContext('2d')]; }
+function glowAt(ctx, x, y, r, color, a, mode = 'screen') {
+  ctx.save(); ctx.globalCompositeOperation = mode;
+  const gr = ctx.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, rgba(color, a)); gr.addColorStop(0.35, rgba(color, a * 0.38)); gr.addColorStop(1, rgba(color, 0));
+  ctx.fillStyle = gr; ctx.fillRect(x - r, y - r, r * 2, r * 2); ctx.restore();
+}
+
+// ---------- camera ----------
+const hz = portrait ? 0.66 : 0.6;
+const y0 = H * hz, cx = W * (portrait ? 0.5 : 0.5), f = W * (portrait ? 1.02 : 0.6), camH = 1.7;
+const proj = (X, Y, Z) => [cx + (f * X) / Z, y0 - (f * (Y - camH)) / Z];
+const haze = (Z) => 1 - Math.exp(-Z / 230);               // 0 near .. 1 far
+
+// ---------- sky ----------
+function drawSky() {
+  const gr = g.createLinearGradient(0, 0, 0, y0 * 1.01);
+  PAL.sky.forEach(([t, c]) => gr.addColorStop(t, c));
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  g.save(); g.translate(cx, y0); g.scale(1, portrait ? 0.3 : 0.36);
+  const gl = PAL.glow, grd = g.createRadialGradient(0, 0, 0, 0, 0, W * 0.75);
+  grd.addColorStop(0, `rgba(${gl[0]},${gl[1]},${gl[2]},${gl[3]})`); grd.addColorStop(0.45, `rgba(${gl[0]},${gl[1]},${gl[2]},${gl[3] * 0.32})`); grd.addColorStop(1, `rgba(${gl[0]},${gl[1]},${gl[2]},0)`);
+  g.fillStyle = grd; g.fillRect(-W, -W, W * 2, W * 2); g.restore();
+  // stars
+  const n = Math.round((W * y0) / 2600);
+  for (let i = 0; i < n; i++) {
+    const x = R() * W, y = Math.pow(R(), 1.6) * y0 * 0.93, b = Math.pow(R(), 3), r = 0.5 + b * 1.5 * (W / 2560);
+    const fade = 1 - smooth(0.45, 1, y / y0) * 0.85;
+    glowAt(g, x, y, r * 3.2, PAL.star, (0.18 + b * 0.5) * fade);
+    g.fillStyle = rgba(PAL.star, (0.35 + b * 0.65) * fade); g.beginPath(); g.arc(x, y, r * 0.55, 0, 7); g.fill();
+  }
+}
+
+function clouds(mx, my) {
+  const cw = 760, ch = Math.round(760 * (y0 / W)), [c, cg] = [document.createElement('canvas'), null];
+  c.width = cw; c.height = ch; const ctx = c.getContext('2d'), img = ctx.createImageData(cw, ch);
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+    const nx = x / cw, ny = y / ch;
+    const n = fbm(nx * 3.2, ny * 7.5 + 0.35 * fbm(nx * 2, ny * 3, 5, 3), 31, 6);   // stretched horizontally: thin stratus
+    const bands = smooth(0.5, 0.78, n) * (0.25 + 0.75 * smooth(0.0, 0.8, ny));
+    const dm = Math.hypot((nx * W - mx) / W, (ny * y0 - my) / W);
+    const lit = Math.exp(-dm * 3.2);
+    const i = (y * cw + x) * 4, col = mix('#2a2f66', '#e8d8b0', clamp(lit * 1.25));
+    img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; img.data[i + 3] = bands * (0.36 + lit * 0.4) * 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  g.save(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.filter = 'blur(3px)'; g.drawImage(c, 0, 0, W, y0); g.restore();
+}
+
+function drawMoon(mx, my, r) {
+  const s = Math.ceil(r * 2 + 6), m = document.createElement('canvas'); m.width = m.height = s;
+  const mg = m.getContext('2d'), c = s / 2;
+  const gr = mg.createRadialGradient(c - r * 0.3, c - r * 0.3, r * 0.1, c, c, r); gr.addColorStop(0, PAL.moon[0]); gr.addColorStop(1, PAL.moon[1]);
+  mg.fillStyle = gr; mg.beginPath(); mg.arc(c, c, r, 0, 7); mg.fill();
+  const img = mg.getImageData(0, 0, s, s);
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const i = (y * s + x) * 4; if (img.data[i + 3] === 0) continue;
+    const mare = smooth(0.46, 0.64, fbm(x / r * 2.1, y / r * 2.1, 5, 5)) * 0.34, fine = (fbm(x / r * 9, y / r * 9, 9, 4) - 0.5) * 0.14;
+    const k = 1 - mare + fine; img.data[i] *= k; img.data[i + 1] *= k * 0.99; img.data[i + 2] *= k * 0.96;
+  }
+  mg.putImageData(img, 0, 0);
+  const ox = c + r * 0.5, oy = c - r * 0.18, r2 = r * 0.94;
+  mg.globalCompositeOperation = 'destination-out';
+  const cut = mg.createRadialGradient(ox, oy, r2 * 0.9, ox, oy, r2 * 1.02); cut.addColorStop(0, 'rgba(0,0,0,1)'); cut.addColorStop(1, 'rgba(0,0,0,0)');
+  mg.fillStyle = cut; mg.fillRect(0, 0, s, s);
+  // glow, earthshine, crescent, thin ice halo
+  const gl = PAL.moonGlow;
+  glowAt(g, mx, my, r * 7, gl, 0.3); glowAt(g, mx, my, r * 2.6, gl, 0.3);
+  g.fillStyle = 'rgba(70,84,140,0.09)'; g.beginPath(); g.arc(mx, my, r, 0, 7); g.fill();
+  g.drawImage(m, mx - c, my - c);
+  glowAt(g, mx - r * 0.45, my + r * 0.1, r * 1.1, gl, 0.22);
+  g.save(); g.filter = `blur(${Math.round(r * 0.07)}px)`; g.strokeStyle = rgba(gl, 0.055); g.lineWidth = r * 0.26; g.beginPath(); g.arc(mx, my, r * 3.7, 0, 7); g.stroke();
+  g.strokeStyle = rgba(gl, 0.03); g.lineWidth = r * 0.5; g.beginPath(); g.arc(mx, my, r * 4.15, 0, 7); g.stroke(); g.restore();
+}
+
+// ---------- distant horizon ----------
+function drawFarLine() {
+  g.save();
+  for (const [col, amp, base, scale, seed, a] of [[PAL.backdrop, 0.035, 0.0, 6, 3, 0.9], ['#0d1124', 0.02, -0.004, 11, 8, 0.95]]) {
+    g.fillStyle = rgba(mix(col, PAL.haze, 0.25), a); g.beginPath(); g.moveTo(0, y0 + 4);
+    for (let x = 0; x <= W; x += 3) { const n = fbm(x / W * scale, 0.5, seed, 5), step = Math.floor(x / (W / 70)); const blocky = 0.4 + 0.6 * hash(step, 3, seed); g.lineTo(x, y0 - (n * amp * H * blocky + base * H) - 4); }
+    g.lineTo(W, y0 + 4); g.closePath(); g.fill();
+  }
+  g.restore();
+}
+
+// ---------- ground (per-pixel snow with lamp pools) ----------
+const lamps = [];
+for (let k = 0; k < 8; k++) { lamps.push({ X: -8.8, Z: 20 + k * 25 + 6 }); lamps.push({ X: 8.8, Z: 32 + k * 25 }); }
+lamps.sort((a, b) => b.Z - a.Z);
+function drawGround() {
+  const h = Math.ceil(H - y0), img = g.createImageData(W, h);
+  const sn0 = hex(PAL.snow[0]), sn1 = hex(PAL.snow[1]), lc = hex(PAL.lamp);
+  for (let yy = 0; yy < h; yy++) {
+    const py = yy + (y0 - Math.floor(y0)) + 1; const Z = clamp((f * camH) / py, 1, 700);
+    const depthT = clamp(1 - Z / 260), near = clamp(1 - Z / 40);
+    const near2 = lamps.filter((l) => Math.abs(l.Z - Z) < 46);
+    for (let x = 0; x < W; x++) {
+      const X = ((x - cx) * Z) / f;
+      let n = fbm(X * 0.09 + 3, Z * 0.09, 12, 4) - 0.5;
+      const wob = Math.sin(Z * 0.05) * 0.5, track = Math.exp(-Math.pow((Math.abs(X + wob) - 1.5) / 0.3, 2)) * 0.2 + Math.exp(-Math.pow((X + wob * 2) / 4.6, 2)) * 0.07 + Math.exp(-Math.pow((Math.abs(X) - 7) / 0.9, 2)) * 0.05;
+      const sparkle = hash(Math.floor(X * 40), Math.floor(Z * 40), 5) > 0.992 ? 0.1 * near : 0;
+      let t = 0.45 + n * 0.35 - track + sparkle;
+      const fore = lerp(0.62, 1, smooth(0, 1, 1 - near * 0.5)); t *= fore;
+      let r = lerp(sn0[0], sn1[0], clamp(t) * (0.35 + depthT * 0.65)), gg = lerp(sn0[1], sn1[1], clamp(t) * (0.35 + depthT * 0.65)), b = lerp(sn0[2], sn1[2], clamp(t) * (0.35 + depthT * 0.65));
+      for (const l of near2) {
+        const d2 = (X - l.X) * (X - l.X) + (Z - l.Z) * (Z - l.Z) * 0.55, lit = Math.exp(-d2 / 52) * 0.85 * (0.75 + n * 0.4);
+        r += lc[0] * lit * 0.62; gg += lc[1] * lit * 0.5; b += lc[2] * lit * 0.28;
+      }
+      const hz2 = smooth(0.62, 1, 1 - depthT * 0.4 - 0.0) * 0; const i = (yy * W + x) * 4;
+      img.data[i] = Math.min(255, r); img.data[i + 1] = Math.min(255, gg); img.data[i + 2] = Math.min(255, b); img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, Math.floor(y0));
+}
+
+// ---------- buildings ----------
+function quad(pts, fill) { g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.closePath(); g.fillStyle = fill; g.fill(); }
+function facadeFill(p0, p1, Zmid) {
+  const hz1 = haze(Zmid), top = mix(PAL.facade[0], PAL.haze, hz1 * 0.9), bot = mix(PAL.facade[1], PAL.haze, hz1 * 0.8);
+  const gr = g.createLinearGradient(0, p1[1], 0, p0[1]); gr.addColorStop(0, rgba(top)); gr.addColorStop(1, rgba(bot)); return gr;
+}
+function windowsOn(X0, z0, z1, floors, litP, side, opts = {}) {
+  const bays = Math.floor((z1 - z0) / 3.2), Zm = (z0 + z1) / 2, hz1 = haze(Zm), alpha = lerp(0.95, 0.55, hz1);
+  g.save(); g.lineWidth = Math.max(0.6, f * 0.02 / Zm);
+  for (let j = 0; j < floors; j++) {            // floor slab lines (panel-block rhythm)
+    const [xa, ya] = proj(X0, j * 3, z0), [xb, yb] = proj(X0, j * 3, z1);
+    g.strokeStyle = rgba('#8fa0c8', 0.06 * (1 - hz1)); g.beginPath(); g.moveTo(xa, ya); g.lineTo(xb, yb); g.stroke();
+  }
+  for (let i = 0; i < bays; i++) {
+    const zb = z0 + i * 3.2;
+    if (i % 2 === 0 && floors > 2) { const [xa, ya] = proj(X0, 0, zb), [xb, yb] = proj(X0, floors * 3, zb); g.strokeStyle = rgba('#8fa0c8', 0.045 * (1 - hz1)); g.beginPath(); g.moveTo(xa, ya); g.lineTo(xb, yb); g.stroke(); }
+    for (let j = 1; j < floors; j++) {
+      const y1 = j * 3 + 0.85, y2 = j * 3 + 2.15, za = zb + 0.8, zc = zb + 2.35;
+      const q = [proj(X0, y1, za), proj(X0, y1, zc), proj(X0, y2, zc), proj(X0, y2, za)];
+      const rr = R(), size = Math.abs(q[1][0] - q[0][0]);
+      if (R() < 0.5) quad([proj(X0, j * 3, zb), proj(X0, j * 3, zb + 3.2), proj(X0, j * 3 + 3, zb + 3.2), proj(X0, j * 3 + 3, zb)], rgba(R() < 0.5 ? '#9fb0e0' : '#02030a', 0.015 + R() * 0.03));
+      if (rr < litP) {
+        const col = mix(PAL.warm[0], PAL.warm[1], R()), dim = 0.55 + R() * 0.45;
+        quad(q, rgba(col, alpha * dim));
+        if (size > 2.2 && R() < 0.8) { const gx = (q[0][0] + q[1][0]) / 2, gy = (q[0][1] + q[3][1]) / 2; glowAt(g, gx, gy, Math.min(size, 60 * (W / 2560)) * 2.4, col, 0.15 * dim * (1 - hz1 * 0.5)); }
+        if (size > 5 && R() < 0.5) { g.strokeStyle = rgba('#1a1020', 0.55 * alpha); g.lineWidth = Math.max(0.8, size * 0.07); g.beginPath(); g.moveTo((q[0][0] + q[1][0]) / 2, q[0][1]); g.lineTo((q[3][0] + q[2][0]) / 2, q[3][1]); g.stroke(); }
+      } else if (rr < litP + 0.035) {
+        quad(q, rgba(PAL.cool, alpha * 0.5 * (0.5 + R() * 0.5)));
+      } else {
+        quad(q, rgba('#050813', 0.5 * alpha + 0.1));
+        if (size > 4) quad([q[3], q[2], [q[2][0], lerp(q[2][1], q[1][1], 0.35)], [q[3][0], lerp(q[3][1], q[0][1], 0.35)]], rgba('#9fb2e0', 0.05 * (1 - hz1)));
+      }
+    }
+    if (i % 4 === 1) {                           // street-level entrance with a warm lamp over the door
+      const q = [proj(X0, 0, zb + 0.6), proj(X0, 0, zb + 2.5), proj(X0, 2.3, zb + 2.5), proj(X0, 2.3, zb + 0.6)];
+      quad(q, rgba('#0a0d1c', 0.9)); const cxq = (q[0][0] + q[1][0]) / 2, cyq = q[2][1];
+      glowAt(g, cxq, cyq, Math.abs(q[1][0] - q[0][0]) * 3.2, PAL.warm[0], 0.55 * (1 - hz1 * 0.5));
+      const spill = [proj(X0, 0, zb), proj(X0, 0, zb + 3.1), proj(X0 + side * 4.4, 0, zb + 3.8), proj(X0 + side * 4.4, 0, zb - 0.7)];
+      quad(spill, rgba(PAL.warm[0], 0.1 * (1 - hz1)));
+    }
+  }
+  g.restore();
+}
+function block(side, X0, z0, z1, floors, litP, depth = 12) {
+  const Zm = (z0 + z1) / 2, hh = floors * 3;
+  const p = [proj(X0, 0, z0), proj(X0, 0, z1), proj(X0, hh, z1), proj(X0, hh, z0)];
+  quad(p, facadeFill(p[0], p[3], Zm));
+  const gab = [proj(X0, 0, z0), proj(X0 + side * depth, 0, z0), proj(X0 + side * depth, hh, z0), proj(X0, hh, z0)];
+  quad(gab, rgba(mix('#0b0f20', PAL.haze, haze(z0) * 0.8), 1));
+  windowsOn(X0, z0, z1, floors, litP, side);
+  // soft contact shadow at the base + roof edge light
+  const [bx, by] = proj(X0, 0, z0), [bx2, by2] = proj(X0, 0, z1);
+  g.strokeStyle = rgba('#05060e', 0.4); g.lineWidth = Math.max(1, f * 0.5 / Zm); g.beginPath(); g.moveTo(bx, by); g.lineTo(bx2, by2); g.stroke();
+}
+function drawBackdrop() {
+  for (const side of [-1, 1]) {
+    for (let z = 70; z < 280; z += 46 + R() * 20) {
+      const fl = 9 + Math.floor(R() * 4); block(side, side * (46 + R() * 8), z, z + 42, fl, 0.11, 10);
+    }
+  }
+}
+function drawInstitute() {
+  const Z = 235, X = (a) => cx + (f * a) / Z, Y = (a) => y0 - (f * (a - camH)) / Z;
+  const col = mix('#171c36', PAL.haze, 0.6);
+  g.fillStyle = rgba(col); g.fillRect(X(-46), Y(30), X(46) - X(-46), Y(0) - Y(30) + 3);                 // long low wing
+  g.fillStyle = rgba(mix('#141830', PAL.haze, 0.55)); g.fillRect(X(-9), Y(58), X(9) - X(-9), Y(0) - Y(58)); // central tower
+  g.fillStyle = rgba(mix('#0d1126', PAL.haze, 0.5)); g.fillRect(X(-11), Y(58), X(11) - X(-11), Math.max(3, Y(56) - Y(58)));
+  g.save(); g.lineWidth = Math.max(1, f * 0.25 / Z);
+  for (let j = 3; j < 29; j += 3.2) for (let a = -43; a < 43; a += 2.3) {   // ribbon windows on the wing
+    if (Math.abs(a) < 11) continue; const r = R();
+    g.fillStyle = r < 0.1 ? rgba(PAL.warm[0], 0.8) : r < 0.2 ? rgba(PAL.cool, 0.45) : rgba('#050818', 0.55); g.fillRect(X(a), Y(j + 1.6), X(a + 1.6) - X(a), Math.max(1.2, Y(j) - Y(j + 1.6)));
+  }
+  for (let j = 4; j < 56; j += 4.5) for (const a of [-5, 0, 5]) { const r = R(); g.fillStyle = r < 0.12 ? rgba(PAL.warm[1], 0.9) : rgba('#050818', 0.5); g.fillRect(X(a - 1.2), Y(j + 2.2), X(a + 1.2) - X(a - 1.2), Math.max(1.2, Y(j) - Y(j + 2.2))); }
+  const wx = X(0), wy = Y(33); g.fillStyle = rgba(PAL.warm[1]); g.fillRect(wx - 6, wy - 8, 12, 15);      // the one lit window
+  glowAt(g, wx, wy, 70 * (W / 2560), PAL.warm[0], 0.7);
+  // lattice mast + beacons
+  const mx = X(14), top = Y(96), base = Y(30);
+  g.strokeStyle = rgba(mix('#0d1126', PAL.haze, 0.4)); g.lineWidth = Math.max(1.2, 1.6 * (W / 2560)); g.beginPath(); g.moveTo(mx - 6, base); g.lineTo(mx, top); g.lineTo(mx + 6, base); g.stroke();
+  for (let k = 0; k < 14; k++) { const t = k / 14, yy = lerp(base, top, t), w = lerp(6, 0.5, t); g.beginPath(); g.moveTo(mx - w, yy); g.lineTo(mx + w, yy - (base - top) / 14); g.stroke(); }
+  g.fillStyle = rgba('#ff6a4a'); g.beginPath(); g.arc(mx, top, 3.2 * (W / 2560), 0, 7); g.fill(); glowAt(g, mx, top, 46 * (W / 2560), '#ff6a4a', 0.55);
+  const tx = X(0), ty = Y(60); g.fillStyle = rgba('#ff6a4a'); g.beginPath(); g.arc(tx, ty, 3 * (W / 2560), 0, 7); g.fill(); glowAt(g, tx, ty, 40 * (W / 2560), '#ff6a4a', 0.5);
+  g.restore();
+}
+function drawBlocks() {
+  const rows = [];
+  for (const side of [-1, 1]) {
+    let z = side < 0 ? 14 : 22;
+    while (z < 205) {
+      const len = 40 + R() * 26, fl = 8 + Math.floor(R() * 3);
+      rows.push({ side, X0: side * (side < 0 ? 17.5 : 19.5), z0: z, z1: Math.min(z + len, 215), fl, lit: 0.1 + R() * 0.13 });
+      z += len + 10 + R() * 8;
+    }
+  }
+  rows.sort((a, b) => b.z0 - a.z0).forEach((b) => block(b.side, b.X0, b.z0, b.z1, b.fl, b.lit));
+}
+
+// ---------- lamps, playground, bench ----------
+function drawLamps() {
+  for (const l of lamps) {
+    const [x, y] = proj(l.X, 0, l.Z), [, yTop] = proj(l.X, 7.2, l.Z), s = f / l.Z, hx = x + (l.X < 0 ? 1 : -1) * 1.1 * s;
+    g.strokeStyle = rgba('#07091a', 0.96); g.lineCap = 'round'; g.lineWidth = Math.max(1.4, 0.16 * s);
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x, yTop); g.lineTo(hx, yTop - 0.15 * s); g.stroke();
+    glowAt(g, hx, yTop + 0.1 * s, 15 * s, PAL.lamp, 0.2); glowAt(g, hx, yTop + 0.1 * s, 5.2 * s, PAL.lamp, 0.55); glowAt(g, hx, yTop + 0.1 * s, 1.5 * s, '#fff1cf', 0.95);
+    g.fillStyle = rgba('#ffe9bb'); g.beginPath(); g.ellipse(hx, yTop + 0.12 * s, Math.max(1.5, 0.42 * s), Math.max(1, 0.16 * s), 0, 0, 7); g.fill();
+    g.save(); g.globalCompositeOperation = 'screen'; g.filter = `blur(${Math.max(1, 0.4 * s)}px)`;
+    for (let k = 0; k < 20; k++) { const a = (R() - 0.5) * 2.2, d = R() * 5; g.fillStyle = rgba(PAL.lamp, 0.08 + R() * 0.12); g.beginPath(); g.arc(hx + a * 1.2 * s, yTop + d * s, Math.max(0.8, 0.07 * s), 0, 7); g.fill(); }
+    g.restore();
+  }
+}
+function drawPlayground() {   // swing frame and a bench: quiet courtyard details
+  const line = (a, b) => { const p = proj(...a), q = proj(...b); g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke(); };
+  g.save(); g.strokeStyle = rgba('#070a18', 0.92); g.lineCap = 'round';
+  const Z = 96, X = -13.5; g.lineWidth = Math.max(1.2, 0.11 * f / Z);
+  line([X, 0, Z - 2], [X, 2.7, Z]); line([X, 0, Z + 2], [X, 2.7, Z]); line([X + 5, 0, Z - 2], [X + 5, 2.7, Z]); line([X + 5, 0, Z + 2], [X + 5, 2.7, Z]); line([X, 2.7, Z], [X + 5, 2.7, Z]);
+  g.lineWidth = Math.max(0.8, 0.05 * f / Z); line([X + 1.7, 2.7, Z], [X + 1.7, 0.55, Z]); line([X + 2.4, 2.7, Z], [X + 2.4, 0.55, Z]); g.lineWidth = Math.max(1.2, 0.12 * f / Z); line([X + 1.6, 0.55, Z], [X + 2.5, 0.55, Z]);
+  const bz = 70, bx = 11.6; g.lineWidth = Math.max(1.4, 0.13 * f / bz); line([bx, 0.5, bz - 1.1], [bx, 0.5, bz + 1.1]); line([bx + 0.4, 1.0, bz - 1.1], [bx + 0.4, 1.0, bz + 1.1]); line([bx, 0, bz - 0.9], [bx, 0.5, bz - 0.9]); line([bx, 0, bz + 0.9], [bx, 0.5, bz + 0.9]);
+  g.fillStyle = rgba('#d8def2', 0.35); for (let k = 0; k < 14; k++) { const p = proj(8.4 - k * 0.1 + (k % 2) * 0.35, 0, 44 + k * 1.4); g.beginPath(); g.ellipse(p[0], p[1], Math.max(0.8, 0.22 * f / (44 + k * 1.4)), Math.max(0.5, 0.07 * f / (44 + k * 1.4)), 0, 0, 7); g.fill(); }
+  g.restore();
+}
+
+// ---------- atmosphere ----------
+function drawMist() {
+  const gr = g.createLinearGradient(0, y0 - H * 0.2, 0, y0 + H * 0.16);
+  gr.addColorStop(0, rgba(PAL.haze, 0)); gr.addColorStop(0.55, rgba(PAL.haze, 0.5)); gr.addColorStop(1, rgba(PAL.haze, 0));
+  g.fillStyle = gr; g.fillRect(0, y0 - H * 0.2, W, H * 0.36);
+  const nw = 520, nh = Math.round(520 * (H / W)), c = document.createElement('canvas'); c.width = nw; c.height = nh; const ctx = c.getContext('2d'), img = ctx.createImageData(nw, nh);
+  for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) { const v = smooth(0.42, 0.75, fbm(x / nw * 4.2, y / nh * 5.5, 44, 5)); const wgt = Math.exp(-Math.pow((y / nh - hz - 0.02) / 0.14, 2)); const i = (y * nw + x) * 4; const col = hex(PAL.haze); img.data[i] = col[0] * 1.15; img.data[i + 1] = col[1] * 1.15; img.data[i + 2] = col[2] * 1.2; img.data[i + 3] = v * wgt * 0.55 * 255; }
+  ctx.putImageData(img, 0, 0); g.save(); g.imageSmoothingQuality = 'high'; g.filter = 'blur(4px)'; g.drawImage(c, 0, 0, W, H); g.restore();
+}
+function branch(x, y, ang, len, w, depth) {
+  if (depth <= 0 || len < 5) return; const x2 = x + Math.cos(ang) * len, y2 = y + Math.sin(ang) * len;
+  g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo((x + x2) / 2 + (R() - 0.5) * len * 0.25, (y + y2) / 2 + (R() - 0.5) * len * 0.25, x2, y2); g.stroke();
+  const n = depth > 2 ? 2 : 3; for (let i = 0; i < n; i++) branch(x2, y2, ang + (R() - 0.5) * 1.3, len * (0.6 + R() * 0.18), Math.max(0.6, w * 0.6), depth - 1);
+}
+function limb(x, y, ang, len, w) {
+  let px = x, py = y, a = ang; const segs = 8;
+  for (let i = 0; i < segs; i++) {
+    const L = len / segs, nx = px + Math.cos(a) * L, ny = py + Math.sin(a) * L;
+    g.lineWidth = w * (1 - (i / segs) * 0.85); g.beginPath(); g.moveTo(px, py); g.lineTo(nx, ny); g.stroke();
+    if (i >= 1) branch(nx, ny, a + (R() < 0.5 ? -1 : 1) * (0.55 + R() * 0.7), L * (2.6 - i * 0.18), w * 0.42 * (1 - i / segs), 4);
+    px = nx; py = ny; a += (R() - 0.5) * 0.26;
+  }
+}
+function drawTrees() {
+  const s = W / 2560;
+  g.save(); g.strokeStyle = rgba('#04060d', 0.96); g.lineCap = 'round'; g.lineJoin = 'round';
+  if (portrait) limb(-W * 0.03, -H * 0.02, 1.15, H * 0.2, 12 * s);
+  else { limb(-W * 0.02, -H * 0.03, 1.05, H * 0.5, 15 * s); limb(W * 0.03, -H * 0.04, 1.3, H * 0.36, 9 * s); limb(-W * 0.03, H * 0.12, 0.35, W * 0.2, 8 * s); }
+  if (!portrait) { limb(W * 1.02, -H * 0.03, Math.PI - 1.1, H * 0.46, 13 * s); limb(W * 0.96, -H * 0.04, Math.PI - 1.35, H * 0.3, 8 * s); }
+  else { limb(W * 1.03, -H * 0.02, Math.PI - 1.25, H * 0.15, 9 * s); }
+  g.restore();
+}
+function drawSnow() {
+  const s = W / 2560;
+  for (let i = 0; i < 900; i++) {
+    const z = Math.pow(R(), 1.8), x = R() * W, y = R() * H, r = lerp(0.6, 4.2, z) * s * (portrait ? 1.1 : 1), a = lerp(0.18, 0.75, z) * (0.5 + 0.5 * smooth(0, 0.5, y / H));
+    g.save(); if (z > 0.55) g.filter = `blur(${(z - 0.5) * 3}px)`; g.fillStyle = `rgba(232,238,255,${a})`; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.restore();
+  }
+}
+function postProcess() {
+  // bloom
+  for (const [blur, a] of [[18, 0.28], [60, 0.22]]) { g.save(); g.globalCompositeOperation = 'screen'; g.globalAlpha = a; g.filter = `blur(${Math.round(blur * W / 2560)}px) brightness(1.15) contrast(1.15)`; g.drawImage(cv, 0, 0); g.restore(); }
+  g.save(); g.globalCompositeOperation = 'soft-light'; g.fillStyle = PAL.tint; g.fillRect(0, 0, W, H); g.restore();
+  const v = g.createRadialGradient(cx, H * 0.46, H * 0.25, cx, H * 0.5, Math.hypot(W, H) * 0.62); v.addColorStop(0, 'rgba(2,3,10,0)'); v.addColorStop(1, 'rgba(2,3,10,0.6)');
+  g.fillStyle = v; g.fillRect(0, 0, W, H);
+  const fg = g.createLinearGradient(0, H * 0.72, 0, H); fg.addColorStop(0, 'rgba(3,4,12,0)'); fg.addColorStop(1, 'rgba(3,4,12,0.55)'); g.fillStyle = fg; g.fillRect(0, H * 0.72, W, H * 0.28);
+  const img = g.getImageData(0, 0, W, H), d = img.data;      // fine film grain (not pixelation)
+  for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 7, lum = (d[i] + d[i + 1] + d[i + 2]) / 765, k = 0.6 + 0.8 * Math.sqrt(lum); d[i] += n * k; d[i + 1] += n * k; d[i + 2] += n * k * 1.05; }
+  g.putImageData(img, 0, 0);
+}
+
+// ---------- compose ----------
+const mx = W * (portrait ? 0.56 : 0.62), my = H * (portrait ? 0.2 : 0.235), mr = Math.min(W, H) * (portrait ? 0.05 : 0.082);
+drawSky(); clouds(mx, my); drawMoon(mx, my, mr);
+if (VAR === 'dawn') { glowAt(g, cx, y0 - 6, W * 0.35, '#ffcf8a', 0.5); }
+drawFarLine(); drawGround(); drawBackdrop(); drawInstitute(); drawBlocks(); drawPlayground(); drawLamps(); drawMist(); drawTrees(); drawSnow(); postProcess();
+window.__done = true;
+</script>

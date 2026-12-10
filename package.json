@@ -1,0 +1,13 @@
+{
+  "name": "moon-os",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MOON OS (Noelle's PC) - browser-based desktop simulation, no dependencies",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "manifest": "node tools/build-manifest.mjs",
+    "build:single": "node tools/build-single.mjs",
+    "test": "node tests/fs.test.mjs"
+  }
+}

@@ -1,0 +1,5 @@
+Placeholder file.
+
+Journal entries go in this folder as individual .txt files.
+To add one: put the file in content/Documents/Journal/ and run "npm run manifest" (or restart "npm start").
+This placeholder can be deleted.
